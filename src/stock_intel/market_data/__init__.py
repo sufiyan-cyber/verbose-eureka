@@ -1,0 +1,1 @@
+"""Market data provider abstraction and Upstox adapter."""

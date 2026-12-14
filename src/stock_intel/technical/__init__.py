@@ -1,0 +1,1 @@
+"""Phase 2: Technical Analysis Engine (PVT, EMA50, Indicators, Signals A-E, Scoring)."""

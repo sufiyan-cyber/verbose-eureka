@@ -1,0 +1,1 @@
+"""Phase 6: Optional AI research assistant module (scheduled for Phase 6 implementation)."""
