@@ -1,10 +1,10 @@
 """Phase 2 Technical Analysis & Watchlist Scanner endpoints."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Annotated, Any
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -27,6 +27,11 @@ from stock_intel.technical.engine import (
     build_indicator_config,
     persist_scan_result,
     record_deduplicated_alerts,
+)
+from stock_intel.technical.tv_validator import (
+    TVValidationResult,
+    parse_tradingview_ohlcv_csv,
+    validate_tradingview_df,
 )
 
 router = APIRouter(prefix="/api/technical", tags=["technical"], dependencies=[Depends(verify_auth)])
@@ -331,3 +336,26 @@ def scan_watchlist(
         results=results,
         failures=failures,
     )
+
+
+@router.post("/validate-tv-csv", response_model=TVValidationResult)
+async def validate_tradingview_csv_endpoint(
+    file: Annotated[UploadFile, File(...)],
+    symbol: Annotated[str, Form()] = "FORCEMOT",
+    timeframe: Annotated[str, Form()] = "4h",
+    ema_period: Annotated[int, Form()] = 50,
+) -> TVValidationResult:
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded TradingView CSV is empty.")
+    try:
+        df = parse_tradingview_ohlcv_csv(raw)
+        return validate_tradingview_df(
+            df,
+            symbol=symbol,
+            timeframe=timeframe,
+            ema_period=ema_period,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+

@@ -95,7 +95,12 @@ def analyze_ohlcv(
     high_52w, low_52w, dist_high, dist_low = compute_52w_distances(enriched)
     rs_info = compute_relative_strength_vs_benchmark(enriched, bench_work)
 
-    signals = detect_all_signals(enriched, breakout_lookback_bars=breakout_lookback_bars)
+    signals = detect_all_signals(
+        enriched,
+        breakout_lookback_bars=breakout_lookback_bars,
+        dist_52w_high_pct=dist_high,
+        rs_info=rs_info,
+    )
     score = score_technical_setup(enriched, signals, rs_info, weights=weights)
 
     latest = enriched.iloc[-1]

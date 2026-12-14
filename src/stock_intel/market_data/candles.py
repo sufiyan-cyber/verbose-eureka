@@ -143,6 +143,7 @@ def evaluate_data_freshness(
 
     is_weekday = now.weekday() < 5
     in_market_hours = is_weekday and (NSE_OPEN_TIME <= now.time() < NSE_CLOSE_TIME)
+    after_close = is_weekday and (now.time() >= NSE_CLOSE_TIME)
 
     if latest_date == today:
         if in_market_hours:
@@ -157,39 +158,58 @@ def evaluate_data_freshness(
             f"Current trading day data up to {latest.isoformat()}.",
         )
 
-    # Weekend / before market open: previous trading session is current
     days_gap = (today - latest_date).days
-    if (not is_weekday and days_gap <= 3) or (is_weekday and now.time() < NSE_OPEN_TIME and days_gap <= 3):
+    if days_gap < 0:
         return (
             "current",
             False,
-            f"Latest completed session data from {latest_date.isoformat()} (market closed).",
+            f"Latest bar timestamp {latest.isoformat()}.",
         )
 
-    # Check if latest date is the most recent weekday (e.g., holiday or delayed feed)
-    if days_gap == 1 and now.weekday() == 0:
-        return "delayed", True, f"Latest candle is from {latest.isoformat()}, behind current session."
+    # Determine expected previous weekday (handles Monday -> Friday = 3 days)
+    expected_prev_trading_gap = 3 if now.weekday() == 0 else (2 if now.weekday() == 6 else 1)
 
-    if in_market_hours and latest_date < today:
+    if not is_weekday:
+        if days_gap <= expected_prev_trading_gap:
+            return (
+                "current",
+                False,
+                f"Latest completed session data from {latest_date.isoformat()} (weekend/market closed).",
+            )
         return (
             "delayed",
             True,
-            f"Market is open, but latest candle is from {latest.isoformat()} (today's intraday bar missing).",
+            f"Latest candle is from {latest.isoformat()} ({days_gap} days old).",
         )
 
-    if days_gap <= 1 and not in_market_hours and now.time() < NSE_CLOSE_TIME:
-        return (
-            "current",
-            False,
-            f"Previous session data from {latest_date.isoformat()}.",
-        )
-
-    # If > 3 calendar days old (beyond normal weekend), mark delayed
-    if days_gap > 3:
+    # Weekday before market open: previous trading day is current
+    if now.time() < NSE_OPEN_TIME:
+        if days_gap <= expected_prev_trading_gap:
+            return (
+                "current",
+                False,
+                f"Pre-market: latest completed session data from {latest_date.isoformat()}.",
+            )
         return (
             "delayed",
             True,
-            f"Data is {days_gap} days old (latest bar {latest.isoformat()}). Check holiday/provider feed.",
+            f"Latest candle is from {latest.isoformat()} ({days_gap} days old; possible market holiday or stale feed).",
+        )
+
+    # Weekday during market hours without today's bar
+    if in_market_hours:
+        return (
+            "delayed",
+            True,
+            f"Market is open, but latest candle is from {latest.isoformat()} (possible NSE holiday or delayed feed).",
+        )
+
+    # Weekday after NSE close (15:30+ IST) without today's bar
+    if after_close:
+        return (
+            "delayed",
+            True,
+            f"After market close, latest candle is still from {latest.isoformat()} (possible NSE holiday or missing EOD update).",
         )
 
     return (

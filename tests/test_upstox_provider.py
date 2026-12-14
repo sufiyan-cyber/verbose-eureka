@@ -114,7 +114,7 @@ def test_upstox_missing_token_raises_error_never_fabricates(tmp_path: Path, db_s
     (cache_dir / "upstox_NSE.json.gz").write_bytes(_mock_instruments_gz())
 
     provider = UpstoxProvider(access_token="", cache_dir=cache_dir, db=db_session)
-    with pytest.raises(MarketDataError, match="UPSTOX_ACCESS_TOKEN is not configured"):
+    with pytest.raises(MarketDataError, match="Upstox token is not configured"):
         provider.fetch_ohlcv("RELIANCE", "NSE", "1d")
 
 

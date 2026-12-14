@@ -204,3 +204,63 @@ class AlertDeduplication(Base):
     signal_candle_timestamp: Mapped[str] = mapped_column(String(32), nullable=False)
     first_detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     scan_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class NewsArticle(Base):
+    __tablename__ = "news_articles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    url_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    title_norm: Mapped[str] = mapped_column(String(300), nullable=False, index=True)
+    headline: Mapped[str] = mapped_column(String(500), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    url: Mapped[str] = mapped_column(String(1000), nullable=False)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    category: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    is_macro: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    macro_topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    affected_company_or_sector: Mapped[str] = mapped_column(String(200), default="Indian Equities", nullable=False)
+    impact_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    impact_tier: Mapped[str] = mapped_column(String(24), default="Low impact", nullable=False)
+    sentiment: Mapped[str] = mapped_column(String(24), default="Neutral", nullable=False)
+    confirmed_or_speculative: Mapped[str] = mapped_column(String(24), default="Confirmed", nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    ai_explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class FundamentalProfile(Base):
+    __tablename__ = "fundamental_profiles"
+    __table_args__ = (
+        UniqueConstraint("symbol", "exchange", name="uq_fundamental_symbol_exchange"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    symbol: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    exchange: Mapped[str] = mapped_column(String(16), default="NSE", nullable=False)
+    company_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    sector: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    classification: Mapped[str] = mapped_column(String(32), default="Insufficient data", nullable=False)
+    fundamental_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    data_completeness_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    metrics_json: Mapped[str] = mapped_column(Text, nullable=False)
+    quarterly_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    annual_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class BacktestRunRecord(Base):
+    __tablename__ = "backtest_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    symbol: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    exchange: Mapped[str] = mapped_column(String(16), default="NSE", nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(16), nullable=False)
+    ema_period: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
+    total_signals: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    summary_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+

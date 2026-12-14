@@ -1,6 +1,7 @@
 """Upstox API v3 MarketDataProvider implementation."""
 
 import logging
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -64,7 +65,7 @@ class UpstoxProvider(MarketDataProvider):
     def _headers(self) -> dict[str, str]:
         if not self.access_token:
             raise MarketDataError(
-                "UPSTOX_ACCESS_TOKEN is not configured. Set it in .env to fetch live/historical Upstox data.",
+                "Upstox token is not configured. Set UPSTOX_ACCESS_TOKEN or UPSTOX_ANALYTICS_TOKEN in .env.",
                 provider=self.provider_name,
                 status_code=401,
             )
@@ -73,25 +74,46 @@ class UpstoxProvider(MarketDataProvider):
             "Authorization": f"Bearer {self.access_token}",
         }
 
-    def _request_json(self, url: str, *, symbol: str, exchange: str) -> dict:
+    def _request_json(
+        self,
+        url: str,
+        *,
+        symbol: str,
+        exchange: str,
+        max_retries: int = 2,
+    ) -> dict:
         headers = self._headers()
-        try:
-            if self._http_client is not None:
-                resp = self._http_client.get(url, headers=headers, timeout=30.0)
-            else:
-                with httpx.Client(timeout=30.0) as client:
-                    resp = client.get(url, headers=headers)
-        except httpx.HTTPError as exc:
-            raise MarketDataError(
-                f"Network error contacting Upstox API: {exc}",
-                symbol=symbol,
-                exchange=exchange,
-                provider=self.provider_name,
-            ) from exc
+        resp: httpx.Response | None = None
+        last_exc: Exception | None = None
 
+        for attempt in range(max_retries + 1):
+            try:
+                if self._http_client is not None:
+                    resp = self._http_client.get(url, headers=headers, timeout=30.0)
+                else:
+                    with httpx.Client(timeout=30.0) as client:
+                        resp = client.get(url, headers=headers)
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                if attempt < max_retries:
+                    time.sleep(0.35 * (2**attempt))
+                    continue
+                raise MarketDataError(
+                    f"Network error contacting Upstox API: {exc}",
+                    symbol=symbol,
+                    exchange=exchange,
+                    provider=self.provider_name,
+                ) from exc
+
+            if resp.status_code in (429, 502, 503) and attempt < max_retries:
+                time.sleep(0.5 * (2**attempt))
+                continue
+            break
+
+        assert resp is not None
         if resp.status_code in (401, 403):
             raise MarketDataError(
-                f"Upstox authentication failed (HTTP {resp.status_code}). Refresh UPSTOX_ACCESS_TOKEN.",
+                f"Upstox authentication failed (HTTP {resp.status_code}). Refresh UPSTOX_ACCESS_TOKEN / UPSTOX_ANALYTICS_TOKEN.",
                 symbol=symbol,
                 exchange=exchange,
                 provider=self.provider_name,

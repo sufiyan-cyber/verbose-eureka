@@ -189,8 +189,10 @@ def compute_relative_strength_vs_benchmark(
     """
     empty_res: dict[str, float | bool | None] = {
         "rs_excess_return_pct": None,
+        "rs_recent_excess_15bar_pct": None,
         "rs_ratio": None,
         "rs_ratio_above_ema": None,
+        "rs_ratio_improving": None,
     }
     if benchmark_df is None or benchmark_df.empty or stock_df.empty:
         return empty_res
@@ -236,14 +238,22 @@ def compute_relative_strength_vs_benchmark(
     b_ret = (merged["b_close"].iloc[-1] / merged["b_close"].iloc[-1 - eff_lookback]) - 1.0
     excess_pct = (s_ret - b_ret) * 100.0
 
+    short_lb = min(15, len(merged) - 1)
+    s_short = (merged["s_close"].iloc[-1] / merged["s_close"].iloc[-1 - short_lb]) - 1.0
+    b_short = (merged["b_close"].iloc[-1] / merged["b_close"].iloc[-1 - short_lb]) - 1.0
+    recent_excess_pct = (s_short - b_short) * 100.0
+
     latest_ratio = float(rs_ratio_series.iloc[-1])
+    prev_ratio = float(rs_ratio_series.iloc[-1 - min(10, len(rs_ratio_series) - 1)])
     latest_rs_ema = float(rs_ema.iloc[-1]) if np.isfinite(rs_ema.iloc[-1]) else None
     above_ema = (latest_ratio > latest_rs_ema) if latest_rs_ema is not None else None
 
     return {
         "rs_excess_return_pct": round(float(excess_pct), 4),
+        "rs_recent_excess_15bar_pct": round(float(recent_excess_pct), 4),
         "rs_ratio": round(latest_ratio, 6),
         "rs_ratio_above_ema": above_ema,
+        "rs_ratio_improving": latest_ratio > prev_ratio,
     }
 
 

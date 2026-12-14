@@ -14,6 +14,7 @@ SignalStage = Literal[
     "fresh_crossover",
     "confirmed_bullish",
     "early_accumulation",
+    "recovery_candidate",
     "caution",
     "neutral",
 ]
@@ -255,8 +256,13 @@ def score_technical_setup(
 
     total_score = round(sum(c.weighted_points for c in components), 2)
 
-    # Determine Signal Stage (early vs confirmed vs caution)
-    if sig_e.false_breakout or sig_e.failed_retest or sig_d.interpretation == "caution_distribution_risk":
+    # Determine Signal Stage (early vs confirmed vs recovery vs caution)
+    if (
+        sig_e.false_breakout
+        or sig_e.failed_retest
+        or sig_d.interpretation == "caution_distribution_risk"
+        or sig_b.bearish_crossover_recent
+    ):
         stage: SignalStage = "caution"
     elif sig_e.triggered:
         stage = "breakout"
@@ -266,10 +272,12 @@ def score_technical_setup(
         stage = "confirmed_bullish"
     elif sig_a.triggered:
         stage = "early_accumulation"
+    elif signals.signal_f.triggered:
+        stage = "recovery_candidate"
     else:
         stage = "neutral"
 
-    is_early = stage == "early_accumulation"
+    is_early = stage in {"early_accumulation", "recovery_candidate"}
     is_confirmed = stage in {"breakout", "fresh_crossover", "confirmed_bullish"}
 
     return TechnicalScoreResult(

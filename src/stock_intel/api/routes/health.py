@@ -28,7 +28,16 @@ def health_check(
         "version": __version__,
         "database_connected": db_ok,
         "market_data_provider": settings.market_data_provider,
-        "upstox_token_configured": bool(settings.upstox_access_token.strip()),
+        "upstox_token_configured": bool(settings.effective_upstox_token()),
+        "upstox_token_mode": (
+            "access_token"
+            if settings.upstox_access_token.strip()
+            else ("analytics_token" if settings.upstox_analytics_token.strip() else "unconfigured")
+        ),
+        "ai_provider": settings.ai_provider,
+        "nvidia_configured": bool(settings.nvidia_api_key.strip()),
+        "nvidia_model": settings.nvidia_model,
+        "apify_configured": bool(settings.apify_token.strip()),
         "default_timeframe": settings.default_timeframe,
         "only_completed_candles": settings.only_completed_candles,
         "auth_enabled": settings.auth_enabled,

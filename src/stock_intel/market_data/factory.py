@@ -19,7 +19,7 @@ def get_market_data_provider(
 
     if name == "upstox":
         return UpstoxProvider(
-            access_token=cfg.upstox_access_token,
+            access_token=cfg.effective_upstox_token(),
             cache_dir=cfg.cache_dir,
             db=db,
             http_client=http_client,

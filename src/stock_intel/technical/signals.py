@@ -27,10 +27,11 @@ class CrossoverEvent(BaseModel):
     close_price: float
     pvt: float
     ema_pvt: float
+    direction: Literal["bullish", "bearish"] = "bullish"
 
 
 class SignalBDetail(BaseModel):
-    """Signal B: Bullish PVT Crossover."""
+    """Signal B: PVT / EMA 50 Crossovers (Bullish & Bearish)."""
 
     triggered: bool = False
     is_pvt_currently_above_ema: bool = False
@@ -41,7 +42,12 @@ class SignalBDetail(BaseModel):
     within_last_3_candles: bool = False
     within_last_5_candles: bool = False
     pct_change_since_crossover: float | None = None
+    bearish_crossover_timestamp: datetime | None = None
+    candles_since_bearish_crossover: int | None = None
+    bearish_crossover_recent: bool = False
+    latest_crossover_direction: Literal["bullish", "bearish", "none"] = "none"
     historical_crossovers: list[CrossoverEvent] = Field(default_factory=list)
+    bearish_crossovers: list[CrossoverEvent] = Field(default_factory=list)
 
 
 class SignalCDetail(BaseModel):
@@ -90,12 +96,25 @@ class SignalEDetail(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class SignalFDetail(BaseModel):
+    """Signal F: Recovery Candidates."""
+
+    triggered: bool = False
+    dist_52w_high_pct: float | None = None
+    substantially_below_52w_high: bool = False
+    downtrend_stabilizing: bool = False
+    improving_relative_strength: bool = False
+    improving_momentum: bool = False
+    notes: list[str] = Field(default_factory=list)
+
+
 class SignalsBundle(BaseModel):
     signal_a: SignalADetail
     signal_b: SignalBDetail
     signal_c: SignalCDetail
     signal_d: SignalDDetail
     signal_e: SignalEDetail
+    signal_f: SignalFDetail = Field(default_factory=SignalFDetail)
 
 
 def _to_py_dt(val: object) -> datetime:
@@ -201,11 +220,12 @@ def detect_signal_a(df: pd.DataFrame) -> SignalADetail:
 
 def detect_signal_b(df: pd.DataFrame) -> SignalBDetail:
     """
-    Signal B: Bullish PVT Crossover
-      - PVT crosses above EMA 50
-      - Records exact crossover candle
-      - Checks if within last 1, 3, or 5 completed candles
-      - Calculates % price change since crossover
+    Signal B: PVT / EMA 50 Crossover Detector (Bullish & Bearish)
+      - Detects bullish crossovers (PVT crosses above EMA 50)
+      - Detects bearish crossovers (PVT crosses below EMA 50)
+      - Records exact crossover candle timestamps
+      - Checks if bullish crossover occurred within last 1, 3, or 5 completed candles
+      - Calculates % price change since latest bullish crossover
     """
     if len(df) < 2 or df["ema_pvt"].notna().sum() < 2:
         return SignalBDetail()
@@ -215,26 +235,64 @@ def detect_signal_b(df: pd.DataFrame) -> SignalBDetail:
     closes = df["close"].to_numpy()
     timestamps = df["timestamp"].tolist()
 
-    crossovers: list[CrossoverEvent] = []
+    bullish_crossovers: list[CrossoverEvent] = []
+    bearish_crossovers: list[CrossoverEvent] = []
+
     for i in range(1, len(df)):
-        if not (np.isfinite(ema[i]) and np.isfinite(ema[i - 1])):
+        if not (np.isfinite(ema[i]) and np.isfinite(ema[i - 1]) and np.isfinite(pvt[i]) and np.isfinite(pvt[i - 1])):
             continue
         if pvt[i] > ema[i] and pvt[i - 1] <= ema[i - 1]:
-            crossovers.append(
+            bullish_crossovers.append(
                 CrossoverEvent(
                     timestamp=_to_py_dt(timestamps[i]),
                     bar_index=i,
                     close_price=float(closes[i]),
                     pvt=float(pvt[i]),
                     ema_pvt=float(ema[i]),
+                    direction="bullish",
+                )
+            )
+        elif pvt[i] < ema[i] and pvt[i - 1] >= ema[i - 1]:
+            bearish_crossovers.append(
+                CrossoverEvent(
+                    timestamp=_to_py_dt(timestamps[i]),
+                    bar_index=i,
+                    close_price=float(closes[i]),
+                    pvt=float(pvt[i]),
+                    ema_pvt=float(ema[i]),
+                    direction="bearish",
                 )
             )
 
-    is_above = bool(np.isfinite(ema[-1]) and pvt[-1] > ema[-1])
-    if not crossovers:
-        return SignalBDetail(is_pvt_currently_above_ema=is_above)
+    is_above = bool(np.isfinite(ema[-1]) and np.isfinite(pvt[-1]) and pvt[-1] > ema[-1])
 
-    latest_cross = crossovers[-1]
+    latest_bear = bearish_crossovers[-1] if bearish_crossovers else None
+    bear_elapsed = ((len(df) - 1) - latest_bear.bar_index) if latest_bear else None
+    bear_recent = bool(latest_bear is not None and not is_above and bear_elapsed is not None and bear_elapsed <= 4)
+
+    latest_dir: Literal["bullish", "bearish", "none"] = "none"
+    if bullish_crossovers and bearish_crossovers:
+        latest_dir = (
+            "bullish"
+            if bullish_crossovers[-1].bar_index >= bearish_crossovers[-1].bar_index
+            else "bearish"
+        )
+    elif bullish_crossovers:
+        latest_dir = "bullish"
+    elif bearish_crossovers:
+        latest_dir = "bearish"
+
+    if not bullish_crossovers:
+        return SignalBDetail(
+            is_pvt_currently_above_ema=is_above,
+            bearish_crossover_timestamp=latest_bear.timestamp if latest_bear else None,
+            candles_since_bearish_crossover=bear_elapsed,
+            bearish_crossover_recent=bear_recent,
+            latest_crossover_direction=latest_dir,
+            bearish_crossovers=bearish_crossovers,
+        )
+
+    latest_cross = bullish_crossovers[-1]
     bars_elapsed = (len(df) - 1) - latest_cross.bar_index
     pct_since = (
         ((float(closes[-1]) - latest_cross.close_price) / latest_cross.close_price) * 100.0
@@ -256,7 +314,12 @@ def detect_signal_b(df: pd.DataFrame) -> SignalBDetail:
         within_last_3_candles=within_3,
         within_last_5_candles=within_5,
         pct_change_since_crossover=round(pct_since, 2) if pct_since is not None else None,
-        historical_crossovers=crossovers,
+        bearish_crossover_timestamp=latest_bear.timestamp if latest_bear else None,
+        candles_since_bearish_crossover=bear_elapsed,
+        bearish_crossover_recent=bear_recent,
+        latest_crossover_direction=latest_dir,
+        historical_crossovers=bullish_crossovers,
+        bearish_crossovers=bearish_crossovers,
     )
 
 
@@ -486,11 +549,99 @@ def detect_signal_e(df: pd.DataFrame, lookback_bars: int = 20) -> SignalEDetail:
     )
 
 
-def detect_all_signals(df: pd.DataFrame, breakout_lookback_bars: int = 20) -> SignalsBundle:
+def detect_signal_f(
+    df: pd.DataFrame,
+    dist_52w_high_pct: float | None = None,
+    rs_info: dict[str, float | bool | None] | None = None,
+) -> SignalFDetail:
+    """
+    Signal F: Recovery Candidates
+      - Substantially below 52-week high (<= -20%)
+      - Downtrend beginning to stabilize (higher recent lows / flattening EMA 20)
+      - Improving relative strength vs Nifty 500
+      - Improving momentum (PVT, RSI, or MACD histogram rising)
+    """
+    if len(df) < 20:
+        return SignalFDetail(dist_52w_high_pct=dist_52w_high_pct, notes=["Insufficient bars for recovery detection."])
+
+    sub_high = dist_52w_high_pct is not None and dist_52w_high_pct <= -20.0
+
+    # Downtrend stabilizing: last 5-bar low >= prior 10-bar low * 0.985 OR EMA 20 flattening/rising
+    recent5_low = float(df.iloc[-5:]["low"].min())
+    prior10_low = float(df.iloc[-15:-5]["low"].min())
+    higher_lows = recent5_low >= prior10_low * 0.985
+    ema20_ok = (
+        pd.notna(df["ema_20"].iloc[-1])
+        and pd.notna(df["ema_20"].iloc[-5])
+        and float(df["ema_20"].iloc[-1]) >= float(df["ema_20"].iloc[-5]) * 0.99
+    )
+    stabilizing = bool(higher_lows and (ema20_ok or float(df["close"].iloc[-1]) >= float(df["ema_20"].iloc[-1] or 0)))
+
+    # Improving relative strength (recent 15-bar outperformance or 10-bar rising RS ratio)
+    rs = rs_info or {}
+    rs_excess = rs.get("rs_excess_return_pct")
+    rs_recent = rs.get("rs_recent_excess_15bar_pct")
+    rs_above = rs.get("rs_ratio_above_ema")
+    rs_impr = rs.get("rs_ratio_improving")
+    improving_rs = bool(
+        (rs_excess is not None and float(rs_excess) > 0.0)
+        or (rs_recent is not None and float(rs_recent) > 0.0 and rs_impr is True)
+        or rs_above is True
+    )
+
+    # Improving momentum: PVT rising over 5 bars, RSI rising over 5 bars, or MACD hist rising
+    pvt_rising = float(df["pvt"].iloc[-1]) > float(df["pvt"].iloc[-5])
+    rsi_rising = (
+        pd.notna(df["rsi_14"].iloc[-1])
+        and pd.notna(df["rsi_14"].iloc[-5])
+        and float(df["rsi_14"].iloc[-1]) > float(df["rsi_14"].iloc[-5])
+    )
+    macd_rising = (
+        pd.notna(df["macd_hist"].iloc[-1])
+        and pd.notna(df["macd_hist"].iloc[-5])
+        and float(df["macd_hist"].iloc[-1]) > float(df["macd_hist"].iloc[-5])
+    )
+    improving_mom = bool(pvt_rising and (rsi_rising or macd_rising))
+
+    # If benchmark is missing, require stabilizing + improving_mom + sub_high?
+    # Keep strict when RS is available; if RS missing, note RS unavailable instead of falsely triggering.
+    rs_available = rs_excess is not None or rs_above is not None
+    triggered = bool(sub_high and stabilizing and improving_mom and (improving_rs if rs_available else False))
+
+    notes: list[str] = []
+    if sub_high:
+        notes.append(f"Trading {dist_52w_high_pct:.1f}% below 52W high.")
+    if stabilizing:
+        notes.append("Price action stabilizing (holding higher/equal swing lows).")
+    if improving_rs:
+        notes.append("Relative strength vs Nifty 500 improving.")
+    elif not rs_available:
+        notes.append("Nifty 500 benchmark unavailable to confirm relative strength.")
+    if improving_mom:
+        notes.append("Momentum turning upward (PVT and RSI/MACD improving).")
+
+    return SignalFDetail(
+        triggered=triggered,
+        dist_52w_high_pct=round(dist_52w_high_pct, 2) if dist_52w_high_pct is not None else None,
+        substantially_below_52w_high=sub_high,
+        downtrend_stabilizing=stabilizing,
+        improving_relative_strength=improving_rs,
+        improving_momentum=improving_mom,
+        notes=notes,
+    )
+
+
+def detect_all_signals(
+    df: pd.DataFrame,
+    breakout_lookback_bars: int = 20,
+    dist_52w_high_pct: float | None = None,
+    rs_info: dict[str, float | bool | None] | None = None,
+) -> SignalsBundle:
     return SignalsBundle(
         signal_a=detect_signal_a(df),
         signal_b=detect_signal_b(df),
         signal_c=detect_signal_c(df),
         signal_d=detect_signal_d(df),
         signal_e=detect_signal_e(df, lookback_bars=breakout_lookback_bars),
+        signal_f=detect_signal_f(df, dist_52w_high_pct=dist_52w_high_pct, rs_info=rs_info),
     )

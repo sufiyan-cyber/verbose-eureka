@@ -53,22 +53,27 @@ class Settings(BaseSettings):
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     backend_url: str = "http://127.0.0.1:8000"
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://127.0.0.1:8501", "http://localhost:8501"]
+    )
 
     # Persistence
     database_url: str = "sqlite:///./data/stock_intel.db"
     cache_dir: Path = Path("./data/cache")
+    bse_scans_dir: Path = Path("./bse_scans")
 
     # Security (never expose secrets to frontend)
     auth_enabled: bool = False
     dashboard_username: str = "admin"
     dashboard_password: str = ""
 
-    # Market Data Provider
+    # Market Data Provider ("upstox" | future: "zerodha")
     market_data_provider: str = "upstox"
     upstox_api_key: str = ""
     upstox_api_secret: str = ""
     upstox_redirect_uri: str = "http://127.0.0.1:8000/api/auth/upstox/callback"
     upstox_access_token: str = ""
+    upstox_analytics_token: str = ""
 
     # Market Data Behaviour
     default_exchange: str = "NSE"
@@ -94,12 +99,25 @@ class Settings(BaseSettings):
     weight_relative_strength: float = 10.0
     weight_rsi_momentum: float = 10.0
 
-    # AI (Phase 6)
-    ai_provider: str = "gemini"
-    gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    # NVIDIA AI Research Assistant (configurable, never used for deterministic math)
+    ai_provider: str = "nvidia"
+    nvidia_api_key: str = ""
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_model: str = "meta/llama-3.1-70b-instruct"
+    nvidia_max_tokens: int = Field(default=1400, ge=128, le=8192)
+    nvidia_temperature: float = Field(default=0.2, ge=0.0, le=1.0)
+    nvidia_timeout_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
+    nvidia_max_retries: int = Field(default=2, ge=0, le=5)
 
-    # Automation (Phase 7)
+    # Apify BAC / BSE Scraper (preserved as independent module)
+    apify_token: str = ""
+    apify_bse_actor: str = "guiltless_baluster~india-corporate-announcements"
+
+    # Independent Market News Intelligence
+    news_cache_ttl_minutes: int = Field(default=30, ge=5, le=720)
+    news_request_timeout_seconds: float = Field(default=15.0, ge=3.0, le=60.0)
+
+    # Automation Scheduler
     scheduler_enabled: bool = False
     scan_cron_ist: str = "45 15 * * 1-5"
 
@@ -107,6 +125,10 @@ class Settings(BaseSettings):
     def _ensure_dirs(self) -> "Settings":
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         return self
+
+    def effective_upstox_token(self) -> str:
+        """Prefer UPSTOX_ACCESS_TOKEN, falling back to free UPSTOX_ANALYTICS_TOKEN."""
+        return (self.upstox_access_token or self.upstox_analytics_token or "").strip()
 
     def technical_weights(self) -> TechnicalWeights:
         return TechnicalWeights(
